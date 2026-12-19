@@ -84,8 +84,8 @@
 
   <section id="setup" class="card" hidden>
     <div><b>Einrichtung</b><div class="pmeta">Einmal pro Gerät. Bleibt gespeichert.</div></div>
-    <div class="field"><label for="url">Apps-Script-URL</label><input id="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></div>
-    <div class="field"><label for="secret">Secret</label><input id="secret" type="password" autocomplete="off"></div>
+    <div class="field"><label for="url">Apps-Script-URL</label><input id="url" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="url"></div>
+    <div class="field"><label for="secret">Secret</label><input id="secret" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
     <button id="saveSetup" class="primary">Speichern</button>
   </section>
 
@@ -146,7 +146,7 @@
   $('settings').addEventListener('click', () => showSetup($('setup').hidden));
   renderHist();
   $('saveSetup').addEventListener('click', () => {
-    const url = $('url').value.trim(), secret = $('secret').value.trim();
+    const url = $('url').value.trim().replace(/^https:/i, 'https:'), secret = $('secret').value.trim();
     if (!/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(url)) { setStatus('Die URL muss mit https://script.google.com/macros/s/ beginnen und auf /exec enden.', 'err'); return; }
     if (!secret) { setStatus('Bitte das Secret eintragen.', 'err'); return; }
     cfg.url = url; cfg.secret = secret;
