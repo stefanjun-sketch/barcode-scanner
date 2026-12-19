@@ -146,9 +146,16 @@
   $('settings').addEventListener('click', () => showSetup($('setup').hidden));
   renderHist();
   $('saveSetup').addEventListener('click', () => {
-    cfg.url = $('url').value.trim(); cfg.secret = $('secret').value.trim();
+    const url = $('url').value.trim(), secret = $('secret').value.trim();
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/[^/]+\/exec$/.test(url)) { setStatus('Die URL muss mit https://script.google.com/macros/s/ beginnen und auf /exec enden.', 'err'); return; }
+    if (!secret) { setStatus('Bitte das Secret eintragen.', 'err'); return; }
+    cfg.url = url; cfg.secret = secret;
     localStorage.setItem('tta_url', cfg.url); localStorage.setItem('tta_secret', cfg.secret);
-    showSetup(false); setStatus('Gespeichert.', 'ok');
+    showSetup(false); setStatus('Eingerichtet. Prüfe Verbindung …');
+    fetch(cfg.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ secret: cfg.secret, ping: true }) })
+      .then(r => r.json())
+      .then(j => j.error === 'secret' ? (showSetup(true), setStatus('Das Secret passt nicht zum Apps Script.', 'err')) : setStatus('Eingerichtet und verbunden.', 'ok'))
+      .catch(e => setStatus('Apps Script nicht erreichbar: ' + e.message, 'err'));
   });
   if (!cfg.url || !cfg.secret) showSetup(true);
 

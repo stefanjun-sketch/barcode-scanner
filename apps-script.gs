@@ -11,6 +11,7 @@ function doPost(e) {
     const secret = PropertiesService.getScriptProperties().getProperty('SECRET');
     if (!secret || body.secret !== secret) return out_({ ok: false, error: 'secret' });
 
+    if (body.ping) return out_({ ok: true, ping: true });
     const entry = body.entry || {};
     if (!entry.code) return out_({ ok: false, error: 'code fehlt' });
     entry.id = Utilities.getUuid();
