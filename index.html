@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#111827">
+<title>Scanner</title>
+<style>
+  :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; background: #111827; color: #f3f4f6; }
+  main { max-width: 480px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.2rem; margin: 0 0 12px; }
+  #cam { position: relative; background: #000; border-radius: 12px; overflow: hidden; aspect-ratio: 4/3; }
+  video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #frame { position: absolute; inset: 30% 12%; border: 2px solid #34d399; border-radius: 8px; pointer-events: none; }
+  button, input { font: inherit; border-radius: 10px; border: 1px solid #374151; padding: 10px 12px; }
+  input { background: #1f2937; color: inherit; width: 100%; box-sizing: border-box; }
+  button { background: #059669; color: #fff; border: none; cursor: pointer; }
+  button.sec { background: #374151; }
+  .row { display: flex; gap: 8px; margin-top: 10px; }
+  .row > * { flex: 1; }
+  .card { background: #1f2937; border-radius: 12px; padding: 12px; margin-top: 12px; }
+  .muted { color: #9ca3af; font-size: .9rem; }
+  table { width: 100%; border-collapse: collapse; font-size: .95rem; }
+  td { padding: 3px 0; } td:last-child { text-align: right; }
+  #status { min-height: 1.4em; margin-top: 10px; }
+  .ok { color: #34d399; } .err { color: #f87171; }
+  label { display: block; margin-top: 8px; font-size: .9rem; color: #9ca3af; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Barcode-Scanner</h1>
+
+  <section id="setup" class="card" hidden>
+    <b>Einrichtung (einmalig)</b>
+    <label for="url">Apps-Script-URL</label>
+    <input id="url" placeholder="https://script.google.com/macros/s/…/exec">
+    <label for="secret">Secret</label>
+    <input id="secret" type="password">
+    <div class="row"><button id="saveSetup">Speichern</button></div>
+  </section>
+
+  <div id="cam"><video id="video" playsinline muted></video><div id="frame"></div></div>
+  <div class="row">
+    <button id="start">Kamera starten</button>
+    <button id="settings" class="sec">Einstellungen</button>
+  </div>
+  <div class="row">
+    <input id="manual" inputmode="numeric" placeholder="Barcode von Hand">
+    <button id="manualGo" class="sec" style="flex:0 0 auto">Suchen</button>
+  </div>
+
+  <section id="result" class="card" hidden>
+    <div id="pname" style="font-weight:600"></div>
+    <div id="pmeta" class="muted"></div>
+    <table id="ptable" style="margin-top:8px"></table>
+    <label for="grams">Menge (g oder ml)</label>
+    <input id="grams" inputmode="decimal" value="100">
+    <div class="row">
+      <button id="send">An Coach senden</button>
+      <button id="again" class="sec">Nächster Scan</button>
+    </div>
+  </section>
+
+  <div id="status" class="muted"></div>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const cfg = { url: localStorage.getItem('tta_url') || '', secret: localStorage.getItem('tta_secret') || '' };
+  let stream = null, scanning = false, detector = null, zxing = null, product = null;
+
+  const setStatus = (t, cls = 'muted') => { $('status').textContent = t; $('status').className = cls; };
+
+  function showSetup(show) {
+    $('setup').hidden = !show;
+    $('url').value = cfg.url; $('secret').value = cfg.secret;
+  }
+  $('settings').addEventListener('click', () => showSetup($('setup').hidden));
+  $('saveSetup').addEventListener('click', () => {
+    cfg.url = $('url').value.trim(); cfg.secret = $('secret').value.trim();
+    localStorage.setItem('tta_url', cfg.url); localStorage.setItem('tta_secret', cfg.secret);
+    showSetup(false); setStatus('Gespeichert.', 'ok');
+  });
+  if (!cfg.url || !cfg.secret) showSetup(true);
+
+  async function startCamera() {
+    if (scanning) return;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+    } catch (e) { setStatus('Kamera nicht verfügbar: ' + e.message, 'err'); return; }
+    const v = $('video'); v.srcObject = stream; await v.play();
+    scanning = true; setStatus('Barcode in den Rahmen halten …');
+    if ('BarcodeDetector' in window) {
+      try { detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] }); } catch (_) { detector = null; }
+    }
+    if (detector) loopNative(); else loopZxing();
+  }
+
+  async function loopNative() {
+    while (scanning) {
+      try {
+        const codes = await detector.detect($('video'));
+        if (codes.length) { found(codes[0].rawValue); return; }
+      } catch (_) {}
+      await new Promise(r => setTimeout(r, 200));
+    }
+  }
+
+  async function loopZxing() {
+    if (!window.ZXingBrowser) {
+      await new Promise((res, rej) => {
+        const s = document.createElement('script');
+        s.src = 'zxing-browser.min.js';
+        s.onload = res; s.onerror = rej; document.head.appendChild(s);
+      }).catch(() => setStatus('Scanner-Bibliothek konnte nicht laden.', 'err'));
+    }
+    if (!window.ZXingBrowser) return;
+    zxing = new ZXingBrowser.BrowserMultiFormatOneDReader();
+    const canvas = document.createElement('canvas');
+    while (scanning) {
+      try {
+        const v = $('video');
+        const k = Math.min(1, 960 / (v.videoWidth || 960));
+        canvas.width = Math.round(v.videoWidth * k); canvas.height = Math.round(v.videoHeight * k);
+        canvas.getContext('2d').drawImage(v, 0, 0, canvas.width, canvas.height);
+        const r = zxing.decodeFromCanvas(canvas);
+        if (r) { found(r.getText()); return; }
+      } catch (_) {}
+      await new Promise(r => setTimeout(r, 250));
+    }
+  }
+
+  function stopCamera() {
+    scanning = false;
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null;
+  }
+
+  function found(code) {
+    stopCamera();
+    if (navigator.vibrate) navigator.vibrate(80);
+    lookup(code);
+  }
+
+  const num = v => (typeof v === 'number' && isFinite(v)) ? Math.round(v * 10) / 10 : null;
+
+  async function lookup(code) {
+    code = String(code).replace(/\D/g, '');
+    if (!code) return;
+    setStatus('Suche ' + code + ' bei Open Food Facts …');
+    product = { code, name: '', brands: '', quantity: '', per100: {}, source: 'off' };
+    try {
+      const fields = 'product_name,product_name_de,brands,quantity,serving_size,nutriments';
+      const r = await fetch('https://world.openfoodfacts.org/api/v2/product/' + code + '.json?fields=' + fields);
+      const j = await r.json();
+      if (j.status === 1 && j.product) {
+        const p = j.product, n = p.nutriments || {};
+        product.name = p.product_name_de || p.product_name || '';
+        product.brands = p.brands || '';
+        product.quantity = p.quantity || '';
+        product.servingSize = p.serving_size || '';
+        product.per100 = {
+          kcal: num(n['energy-kcal_100g']), protein: num(n.proteins_100g), carbs: num(n.carbohydrates_100g),
+          sugar: num(n.sugars_100g), fat: num(n.fat_100g), satFat: num(n['saturated-fat_100g']),
+          fiber: num(n.fiber_100g), salt: num(n.salt_100g)
+        };
+        setStatus('');
+      } else {
+        product.source = 'unbekannt';
+        setStatus('Nicht in Open Food Facts. Du kannst den Code trotzdem senden.', 'err');
+      }
+    } catch (e) {
+      product.source = 'unbekannt';
+      setStatus('Open Food Facts nicht erreichbar.', 'err');
+    }
+    render();
+  }
+
+  function render() {
+    $('result').hidden = false;
+    $('pname').textContent = product.name || 'Unbekanntes Produkt';
+    $('pmeta').textContent = [product.brands, product.quantity, 'EAN ' + product.code].filter(Boolean).join(' · ');
+    const rows = [['kcal', 'kcal'], ['Eiweiß', 'protein'], ['Kohlenhydrate', 'carbs'], ['davon Zucker', 'sugar'],
+                  ['Fett', 'fat'], ['Ballaststoffe', 'fiber'], ['Salz', 'salt']];
+    const t = $('ptable'); t.textContent = '';
+    const head = t.insertRow(); head.insertCell().textContent = 'pro 100 g'; head.className = 'muted';
+    for (const [label, key] of rows) {
+      const v = product.per100[key];
+      if (v == null) continue;
+      const tr = t.insertRow();
+      tr.insertCell().textContent = label;
+      tr.insertCell().textContent = v + (key === 'kcal' ? '' : ' g');
+    }
+  }
+
+  $('send').addEventListener('click', async () => {
+    if (!cfg.url || !cfg.secret) { showSetup(true); setStatus('Bitte zuerst einrichten.', 'err'); return; }
+    const grams = parseFloat(String($('grams').value).replace(',', '.'));
+    const entry = { ...product, grams: isFinite(grams) ? grams : null, scannedAt: new Date().toISOString() };
+    setStatus('Sende …');
+    $('send').disabled = true;
+    try {
+      const r = await fetch(cfg.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ secret: cfg.secret, entry })
+      });
+      const j = await r.json();
+      if (j.ok) setStatus('Gespeichert. Öffne den Coach, um es zu übernehmen.', 'ok');
+      else setStatus('Fehler: ' + j.error, 'err');
+    } catch (e) {
+      setStatus('Senden fehlgeschlagen: ' + e.message, 'err');
+    } finally {
+      $('send').disabled = false;
+    }
+  });
+
+  $('again').addEventListener('click', () => { $('result').hidden = true; setStatus(''); startCamera(); });
+  $('start').addEventListener('click', startCamera);
+  $('manualGo').addEventListener('click', () => { stopCamera(); lookup($('manual').value); });
+})();
+</script>
+</body>
+</html>
